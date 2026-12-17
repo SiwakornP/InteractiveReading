@@ -138,7 +138,7 @@ function panelHeader(){
  return `<div class="reader-head">
  <button class="square panel-toggle" data-menu aria-label="Open contents" aria-controls="contents" aria-expanded="false">${icon('list')}</button>
  <a class="brand" href="${home}" aria-label="Reading library"><img src="book.svg" width="34" height="34" alt=""><span>Interactive Reading</span></a>
- <a class="topic-name" href="${url(topic)}">${topic.name}</a>
+ <a class="topic-name" href="${topic.id==='dm'?'#overview':url(topic)}">${topic.name}</a>
  <button class="search" data-search aria-label="Search library">${icon('search')}<span>Search library</span><kbd>${/Mac|iPhone|iPad/.test(navigator.platform)?'⌘':'Ctrl'} K</kbd></button>
  ${topic.chapters.length?language():''}
  <a class="saved-link" href="index.html#saved" aria-label="Saved readings">${icon('save')}<span>Saved</span></a>
@@ -170,8 +170,10 @@ function tree(){
 }
 function updateProgress(){
  const total=allSubs(topic), count=items=>items.filter(s=>done.has(url(topic,s.id))).length;
- $('#overall').textContent=count(total)+' of '+total.length+' '+topic.unit+' reviewed';
- $('.meter span').style.width=(count(total)/total.length*100)+'%';
+ if($('#overall')){
+  $('#overall').textContent=count(total)+' of '+total.length+' '+topic.unit+' reviewed';
+  $('.meter span').style.width=(count(total)/total.length*100)+'%';
+ }
  for(const g of topic.groups){
   const badge=document.querySelector('[data-progress="'+g.id+'"]');
   if(badge)badge.textContent=count(g.subs)+'/'+g.subs.length;
@@ -216,6 +218,7 @@ function panel(state){
  ${lab?'<strong>Course learning outcomes</strong>':`<button data-mode="clo" aria-pressed="${mode==='clo'}">${icon('layers')}By CLO</button><button data-mode="chapter" aria-pressed="${mode==='chapter'}">${icon('book')}By chapter</button>`}
  <button class="square panel-toggle" data-dismiss aria-label="Close contents">${icon('close')}</button></div>
  ${mode==='clo'?`<div class="bulk-tools">${headerControls(2,lab?'Pitfalls':'Sub-CLOs')}${lab?'':headerControls(3,'Level 3')}</div>`:''}
+ ${lab?'':`<a class="overview-link" href="#overview">${icon('grid')}${thai?'ภาพรวม CLO และบทเรียน':'CLO & chapter overview'}</a>`}
  <div class="outline-scroll">${mode==='chapter'?chapters:tree()}</div>
  <div class="mobile-links"><a href="index.html">${icon('library')} Library</a><a href="index.html#saved">${icon('save')} Saved</a></div>
  <div class="progress-foot"><span id="overall"></span><div class="meter"><span></span></div></div>`;
@@ -297,6 +300,83 @@ function drawPage(state){
   target.scrollIntoView({block:'start'});
  }else $('.page-scroll').scrollTop=0;
 }
+// The DM landing page has its own open rows. Review status is shared with the reader.
+const overviewOpen=new Set(['clo-1','clo-2']);
+let overviewScroll=0;
+function overviewLabels(){
+ return thai?{
+  title:'คู่มือเรียนด้วยตนเอง: โรคเบาหวาน',
+  subtitle:'ADA 2026 · DiPiro · แนวทางเวชปฏิบัติฯ ไทย 2566 — เลือกเรียนตาม CLO หรือตามบทเรียนได้ทันที',
+  guide:'วิธีการใช้งานคู่มือ',refs:'เอกสารอ้างอิงหลัก',clo:'เลือกเรียนตาม CLO',chapters:'เลือกเรียนตามบทเรียน',
+  count:'10 บทเรียน',expand:'ขยาย',collapse:'ย่อ',intro:'บทนำ',refBadge:'อ้างอิง',prefix:'บทที่ '
+ }:{
+  title:'Diabetes Mellitus Self-Study Guide',
+  subtitle:'2026 ADA · DiPiro · Thai CPG 2023 — Select a CLO or Chapter side-by-side to begin.',
+  guide:'How to Use Guide',refs:'Primary References',clo:'Browse by CLO',chapters:'Browse by Chapter',
+  count:'10 Chapters',expand:'Expand',collapse:'Collapse',intro:'Intro',refBadge:'Refs',prefix:'Ch. '
+ };
+}
+function overviewClo(g,index){
+ const num=index+1;
+ const rows=g.subs.map(s=>`<div class="home-sub-row">${tick(s)}
+  <a class="home-sub-btn" href="#${s.id}"><strong>${s.num}</strong> ${nameOf(s)}</a></div>`).join('');
+ return `<div class="home-clo-card">
+  <div class="home-clo-hdr">
+   <button class="home-clo-toggle" data-fold="${g.id}" aria-controls="overview-${g.id}" aria-label="Toggle CLO ${num}"></button>
+   <a class="home-clo-jump" href="#${g.id}"><span>CLO ${num}: ${nameOf(g)}</span><span class="clo-count" data-progress="${g.id}"></span></a>
+  </div>
+  <div id="overview-${g.id}" class="home-clo-subs">${rows}</div>
+ </div>`;
+}
+function overviewChapter(ch,labels){
+ const core=ch.id.startsWith('ch');
+ const badge=core?labels.prefix+ch.id.slice(2):ch.id==='intro'?labels.intro:labels.refBadge;
+ const mapped=topic.groups.map((g,i)=>g.subs.some(s=>s.chapter===ch.id||s.children?.some(c=>c.chapter===ch.id))?
+  `<span class="home-ch-pill">CLO ${i+1}</span>`:'').join('');
+ return `<a class="home-ch-card${core?' is-core':''}" href="#${ch.id}"><span class="home-ch-num">${badge}</span>
+  <span class="home-ch-info"><span class="home-ch-title">${pageTitle(ch)}</span>
+  ${mapped?`<span class="home-ch-pills">${mapped}</span>`:''}</span></a>`;
+}
+function syncOverview(){
+ for(const toggle of document.querySelectorAll('[data-fold]')){
+  const open=overviewOpen.has(toggle.dataset.fold);
+  toggle.setAttribute('aria-expanded',open);
+  toggle.textContent=open?'▾':'▸';
+  document.getElementById(toggle.getAttribute('aria-controls')).hidden=!open;
+ }
+}
+function renderOverview(){
+ const l=overviewLabels();
+ document.title=l.title+' · Interactive Reading';
+ document.body.className='reader dm overview';
+ $('header').inert=false;
+ $('header').innerHTML=panelHeader();
+ $('[data-menu]').remove();
+ const main=$('#main');
+ main.className='';
+ main.innerHTML=`<div class="home-page" lang="${thai?'th':'en'}">
+  <section class="home-hero">
+   <div><h1>${l.title}</h1><p class="home-hero-sub">${l.subtitle}</p></div>
+   <div class="home-hero-actions"><a class="home-quick-btn guide" href="#intro">${l.guide}</a><a class="home-quick-btn" href="#refs">${l.refs}</a></div>
+  </section>
+  <div class="home-grid">
+   <section class="home-panel">
+    <div class="home-panel-hdr">
+     <h2 class="home-panel-title">${l.clo}<span class="home-panel-badge">${topic.groups.length} CLOs · ${allSubs(topic).length} Sub-CLOs</span></h2>
+     <div class="home-controls"><button data-all="open">${l.expand}</button><button data-all="close">${l.collapse}</button></div>
+    </div>
+    <div class="home-panel-body">${topic.groups.map(overviewClo).join('')}</div>
+   </section>
+   <section class="home-panel">
+    <div class="home-panel-hdr"><h2 class="home-panel-title">${l.chapters}<span class="home-panel-badge">${l.count}</span></h2></div>
+    <div class="home-panel-body">${topic.chapters.map(ch=>overviewChapter(ch,l)).join('')}</div>
+   </section>
+  </div></div>`;
+ currentPage='';activeId='';
+ syncOverview();updateProgress();
+ main.scrollTop=overviewScroll;
+}
+
 function render(){
  $('#search').close();
  if(!topic){
@@ -307,6 +387,12 @@ function render(){
   window.scrollTo(0,0);
   return;
  }
+ if($('.home-page'))overviewScroll=$('#main').scrollTop;
+ if(topic.id==='dm'&&(!hash()||hash()==='overview')){
+  renderOverview();
+  return;
+ }
+ $('#main').scrollTop=0;
  const state=resolvePage();
  const {page,group,entry,id,lab}=state;
  document.body.className='reader '+topic.id;
@@ -356,13 +442,14 @@ document.addEventListener('change',e=>{
  e.target.checked?done.add(href):done.delete(href);put('reviewed',[...done]);
  updateProgress();
 });
-narrow.addEventListener('change',()=>{if(topic)setMenu(false)});
+narrow.addEventListener('change',()=>{if($('#contents'))setMenu(false)});
 document.addEventListener('keydown',e=>{
  if(e.key==='Escape'&&$('.menu-open')){setMenu(false);$('[data-menu]').focus()}
 });
 document.addEventListener('click',async e=>{
  if(e.target===dialog||e.target.closest('#results a'))dialog.close();
  const link=e.target.closest('a[href^="#"]');
+ if(link&&link.hash==='#overview'&&$('.home-page')){e.preventDefault();$('#main').scrollTop=0;return}
  if(link&&topic&&link.hash===location.hash&&!e.metaKey&&!e.ctrlKey){
   e.preventDefault();
   const state=resolvePage();
@@ -373,6 +460,11 @@ document.addEventListener('click',async e=>{
  const btn=e.target.closest('button');
  if(!btn)return;
  const d=btn.dataset;
+ if(d.fold||d.all){
+  if(d.fold)overviewOpen.has(d.fold)?overviewOpen.delete(d.fold):overviewOpen.add(d.fold);
+  if(d.all)for(const g of topic.groups)d.all==='open'?overviewOpen.add(g.id):overviewOpen.delete(g.id);
+  syncOverview();return;
+ }
  if('menu' in d)setMenu(true);
  if('dismiss' in d){setMenu(false);$('[data-menu]').focus()}
  if('top' in d)$('.page-scroll').scrollTop=0;
@@ -402,7 +494,7 @@ document.addEventListener('click',async e=>{
  }
  if('lang' in d){
   const sections=[...document.querySelectorAll('article h2[id],article h3[id]')];
-  const top=$('.page-scroll').getBoundingClientRect().top;
+  const top=$('.page-scroll')?.getBoundingClientRect().top||0;
   const nearest=sections.filter(el=>el.getBoundingClientRect().top<=top+40).pop();
   thai=!thai;put('thai',thai);render();
   if(nearest)document.getElementById(nearest.id)?.scrollIntoView();
