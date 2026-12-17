@@ -138,7 +138,7 @@ function panelHeader(){
  return `<div class="reader-head">
  <button class="square panel-toggle" data-menu aria-label="Open contents" aria-controls="contents" aria-expanded="false">${icon('list')}</button>
  <a class="brand" href="${home}" aria-label="Reading library"><img src="book.svg" width="34" height="34" alt=""><span>Interactive Reading</span></a>
- <a class="topic-name" href="${topic.id==='dm'?'#overview':url(topic)}">${topic.name}</a>
+ <a class="topic-name" href="#overview">${topic.name}</a>
  <button class="search" data-search aria-label="Search library">${icon('search')}<span>Search library</span><kbd>${/Mac|iPhone|iPad/.test(navigator.platform)?'⌘':'Ctrl'} K</kbd></button>
  ${topic.chapters.length?language():''}
  <a class="saved-link" href="index.html#saved" aria-label="Saved readings">${icon('save')}<span>Saved</span></a>
@@ -218,7 +218,7 @@ function panel(state){
  ${lab?'<strong>Course learning outcomes</strong>':`<button data-mode="clo" aria-pressed="${mode==='clo'}">${icon('layers')}By CLO</button><button data-mode="chapter" aria-pressed="${mode==='chapter'}">${icon('book')}By chapter</button>`}
  <button class="square panel-toggle" data-dismiss aria-label="Close contents">${icon('close')}</button></div>
  ${mode==='clo'?`<div class="bulk-tools">${headerControls(2,lab?'Pitfalls':'Sub-CLOs')}${lab?'':headerControls(3,'Level 3')}</div>`:''}
- ${lab?'':`<a class="overview-link" href="#overview">${icon('grid')}${thai?'ภาพรวม CLO และบทเรียน':'CLO & chapter overview'}</a>`}
+ <a class="overview-link" href="#overview">${icon('grid')}${lab?'CLO overview':thai?'ภาพรวม CLO และบทเรียน':'CLO & chapter overview'}</a>
  <div class="outline-scroll">${mode==='chapter'?chapters:tree()}</div>
  <div class="mobile-links"><a href="index.html">${icon('library')} Library</a><a href="index.html#saved">${icon('save')} Saved</a></div>
  <div class="progress-foot"><span id="overall"></span><div class="meter"><span></span></div></div>`;
@@ -300,30 +300,31 @@ function drawPage(state){
   target.scrollIntoView({block:'start'});
  }else $('.page-scroll').scrollTop=0;
 }
-// The DM landing page has its own open rows. Review status is shared with the reader.
-const overviewOpen=new Set(['clo-1','clo-2']);
+// The overview and reading panel expand independently and share review status.
+const overviewOpen=new Set(topic?.id==='lab'?topic.groups.map(g=>g.id):['clo-1','clo-2']);
 let overviewScroll=0;
 function overviewLabels(){
+ if(topic.id==='lab')return {title:topic.name,clo:'CLO overview',expand:'Expand all',collapse:'Collapse all'};
  return thai?{
   title:'คู่มือเรียนด้วยตนเอง: โรคเบาหวาน',
   subtitle:'ADA 2026 · DiPiro · แนวทางเวชปฏิบัติฯ ไทย 2566 — เลือกเรียนตาม CLO หรือตามบทเรียนได้ทันที',
   guide:'วิธีการใช้งานคู่มือ',refs:'เอกสารอ้างอิงหลัก',clo:'เลือกเรียนตาม CLO',chapters:'เลือกเรียนตามบทเรียน',
-  count:'10 บทเรียน',expand:'ขยาย',collapse:'ย่อ',intro:'บทนำ',refBadge:'อ้างอิง',prefix:'บทที่ '
+  count:'10 บทเรียน',expand:'ขยายทั้งหมด',collapse:'ย่อทั้งหมด',intro:'บทนำ',refBadge:'อ้างอิง',prefix:'บทที่ '
  }:{
   title:'Diabetes Mellitus Self-Study Guide',
-  subtitle:'2026 ADA · DiPiro · Thai CPG 2023 — Select a CLO or Chapter side-by-side to begin.',
+  subtitle:'2026 ADA · DiPiro · Thai CPG 2023 — Select a CLO or chapter to begin.',
   guide:'How to Use Guide',refs:'Primary References',clo:'Browse by CLO',chapters:'Browse by Chapter',
-  count:'10 Chapters',expand:'Expand',collapse:'Collapse',intro:'Intro',refBadge:'Refs',prefix:'Ch. '
+  count:'10 Chapters',expand:'Expand all',collapse:'Collapse all',intro:'Intro',refBadge:'Refs',prefix:'Ch. '
  };
 }
 function overviewClo(g,index){
  const num=index+1;
  const rows=g.subs.map(s=>`<div class="home-sub-row">${tick(s)}
-  <a class="home-sub-btn" href="#${s.id}"><strong>${s.num}</strong> ${nameOf(s)}</a></div>`).join('');
+  <a class="home-sub-btn" href="#${s.id}"><strong>${s.num}</strong><span>${nameOf(s)}</span>${icon('right')}</a></div>`).join('');
  return `<div class="home-clo-card">
   <div class="home-clo-hdr">
-   <button class="home-clo-toggle" data-fold="${g.id}" aria-controls="overview-${g.id}" aria-label="Toggle CLO ${num}"></button>
-   <a class="home-clo-jump" href="#${g.id}"><span>CLO ${num}: ${nameOf(g)}</span><span class="clo-count" data-progress="${g.id}"></span></a>
+   <button class="home-clo-toggle" data-fold="${g.id}" aria-controls="overview-${g.id}" aria-label="Toggle CLO ${num}">${icon('right')}</button>
+   <a class="home-clo-jump" href="#${g.id}"><b>${code(num)}</b><span>${nameOf(g)}</span><span class="clo-count" data-progress="${g.id}"></span></a>
   </div>
   <div id="overview-${g.id}" class="home-clo-subs">${rows}</div>
  </div>`;
@@ -341,37 +342,37 @@ function syncOverview(){
  for(const toggle of document.querySelectorAll('[data-fold]')){
   const open=overviewOpen.has(toggle.dataset.fold);
   toggle.setAttribute('aria-expanded',open);
-  toggle.textContent=open?'▾':'▸';
   document.getElementById(toggle.getAttribute('aria-controls')).hidden=!open;
  }
 }
 function renderOverview(){
- const l=overviewLabels();
+ const l=overviewLabels(), lab=topic.id==='lab';
+ const counts=topic.groups.length+' CLOs · '+allSubs(topic).length+' '+topic.unit;
  document.title=l.title+' · Interactive Reading';
- document.body.className='reader dm overview';
+ document.body.className='reader '+topic.id+' overview';
  $('header').inert=false;
  $('header').innerHTML=panelHeader();
  $('[data-menu]').remove();
  const main=$('#main');
  main.className='';
- main.innerHTML=`<div class="home-page" lang="${thai?'th':'en'}">
-  <section class="home-hero">
-   <div><h1>${l.title}</h1><p class="home-hero-sub">${l.subtitle}</p></div>
-   <div class="home-hero-actions"><a class="home-quick-btn guide" href="#intro">${l.guide}</a><a class="home-quick-btn" href="#refs">${l.refs}</a></div>
-  </section>
+ main.innerHTML=`<article class="home-page" lang="${!lab&&thai?'th':'en'}">
+  <h1>${l.title}</h1>
+  ${lab?`<div class="home-progress"><strong>${counts}</strong><span id="overall"></span><div class="meter"><span></span></div></div>`:`
+   <p class="home-hero-sub">${l.subtitle}</p>
+   <div class="tools"><a class="outline" href="#intro">${icon('book')}${l.guide}</a><a class="outline" href="#refs">${l.refs}</a></div>`}
   <div class="home-grid">
    <section class="home-panel">
     <div class="home-panel-hdr">
-     <h2 class="home-panel-title">${l.clo}<span class="home-panel-badge">${topic.groups.length} CLOs · ${allSubs(topic).length} Sub-CLOs</span></h2>
-     <div class="home-controls"><button data-all="open">${l.expand}</button><button data-all="close">${l.collapse}</button></div>
+     <div><h2>${l.clo}</h2>${lab?'':`<span>${counts}</span>`}</div>
+     <div class="home-controls"><button class="outline" data-all="open">${l.expand}</button><button class="outline" data-all="close">${l.collapse}</button></div>
     </div>
-    <div class="home-panel-body">${topic.groups.map(overviewClo).join('')}</div>
+    ${topic.groups.map(overviewClo).join('')}
    </section>
-   <section class="home-panel">
-    <div class="home-panel-hdr"><h2 class="home-panel-title">${l.chapters}<span class="home-panel-badge">${l.count}</span></h2></div>
-    <div class="home-panel-body">${topic.chapters.map(ch=>overviewChapter(ch,l)).join('')}</div>
-   </section>
-  </div></div>`;
+   ${lab?'':`<section class="home-panel">
+    <div class="home-panel-hdr"><div><h2>${l.chapters}</h2><span>${l.count}</span></div></div>
+    ${topic.chapters.map(ch=>overviewChapter(ch,l)).join('')}
+   </section>`}
+  </div></article>`;
  currentPage='';activeId='';
  syncOverview();updateProgress();
  main.scrollTop=overviewScroll;
@@ -388,7 +389,7 @@ function render(){
   return;
  }
  if($('.home-page'))overviewScroll=$('#main').scrollTop;
- if(topic.id==='dm'&&(!hash()||hash()==='overview')){
+ if(!hash()||hash()==='overview'){
   renderOverview();
   return;
  }
@@ -401,7 +402,6 @@ function render(){
   $('#main').innerHTML=`<button class="shade" aria-label="Dismiss contents" data-dismiss tabindex="-1"></button>
    <aside id="contents" aria-label="Contents"></aside>
    <section class="reading"><div class="page-tools"></div><div class="page-scroll" tabindex="0" aria-label="Reading"></div></section>`;
-  if(!id&&lab)expanded.add(page.id);
  }
  if(id!==activeId){
   if(group){
