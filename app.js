@@ -99,65 +99,90 @@ function library(){
 function language(){
  return `<button class="outline" data-lang>${thai?'English':'ภาษาไทย'}</button>`;
 }
-function crumbs(t,g){
- return `<div class="crumbs"><a href="${home}">Library</a>${icon('right')}<a href="${home}#${t.id}">${t.subject}</a>${icon('right')}<a href="${url(t)}">${t.name}</a>${g?icon('right')+`<a href="${url(t,g.id)}">${code(t.groups.indexOf(g)+1)}</a>`:''}</div>`;
-}
-// Keep the outline open when a reader follows a link and then returns.
-const outlineKey = 'ir:outline:' + topic?.id;
-let expanded = new Set();
-try { expanded = new Set(JSON.parse(sessionStorage.getItem(outlineKey) || '[]')); } catch {}
+// Each URL chooses one complete chapter (or one complete lab CLO) and an optional jump.
+const narrow=matchMedia('(max-width: 850px)');
+const outlineKey='ir:outline:'+topic?.id;
+let expanded=new Set(), mode='clo', currentPage='', activeId='';
+try{expanded=new Set(JSON.parse(sessionStorage.getItem(outlineKey)||'[]'))}catch{}
 function rememberOutline(){
- try { sessionStorage.setItem(outlineKey, JSON.stringify([...expanded])); } catch {}
+ try{sessionStorage.setItem(outlineKey,JSON.stringify([...expanded]))}catch{}
 }
-function toggleRow(obj,level,content,extra,rows){
- const open=expanded.has(obj.id);
- return `<div class="branch depth-${level}">
-   <div class="branch-row">
-    <button type="button" data-depth="${level}" data-node="${obj.id}" aria-controls="panel-${obj.id}" aria-expanded="${open}">
-     ${icon('right')}${content}
-    </button>${extra}
-   </div>
-   <div id="panel-${obj.id}" ${open?'':'hidden'}>${rows}</div>
+function pageTitle(page){
+ return nameOf(page).replace(/^(Chapter |บทที่ )\d+:\s*/,'');
+}
+function pageNumber(page){
+ if(page.id==='intro')return thai?'คู่มือ':'Study guide';
+ if(page.id==='refs')return thai?'เอกสารอ้างอิง':'References';
+ if(page.subs)return code(topic.groups.indexOf(page)+1);
+ return (thai?'บทที่ ':'Chapter ')+page.id.slice(2);
+}
+function resolvePage(){
+ const id=hash(), chapters=topic.chapters, lab=!chapters.length;
+ const entry=catalogue.find(r=>r.t===topic&&r.id===id&&id);
+ const group=entry?.g||(entry?.obj.subs?entry.obj:null);
+ let jump='',page;
+ if(lab){
+  page=group||topic.groups[0];
+  if(entry?.g)jump='entry-'+id;
+ }else{
+  const section=/^sec_[a-z0-9_]+$/.test(id)&&chapters.find(c=>CHAPTERS[c.id][+thai].includes('id="'+id+'"'));
+  const target=entry?.g?entry.obj:group?.subs[0];
+  page=section||chapters.find(c=>c.id===(target?.chapter||id))||chapters.find(c=>c.id==='ch1');
+  if(section)jump=id;
+  else if(entry?.g)jump=target.anchor;
+  else if(group&&!['clo-1','clo-3','clo-5'].includes(id))jump=id==='clo-6'?'sec_4_3':target.anchor;
+ }
+ return {id,entry,group,page,jump,lab};
+}
+function panelHeader(){
+ return `<div class="reader-head">
+ <button class="square panel-toggle" data-menu aria-label="Open contents" aria-controls="contents" aria-expanded="false">${icon('list')}</button>
+ <a class="brand" href="${home}" aria-label="Reading library"><img src="book.svg" width="34" height="34" alt=""><span>Interactive Reading</span></a>
+ <a class="topic-name" href="${url(topic)}">${topic.name}</a>
+ <button class="search" data-search aria-label="Search library">${icon('search')}<span>Search library</span><kbd>${/Mac|iPhone|iPad/.test(navigator.platform)?'⌘':'Ctrl'} K</kbd></button>
+ ${topic.chapters.length?language():''}
+ <a class="saved-link" href="index.html#saved" aria-label="Saved readings">${icon('save')}<span>Saved</span></a>
  </div>`;
 }
-function readLink(obj,title){
- return `<a class="read-link" href="#${obj.id}" aria-label="${title} ${obj.num||obj.id.slice(4)}">${title}${icon('arrow')}</a>`;
+function headerControls(depth,label){
+ return `<div class="bulk" role="group" aria-label="${label}"><strong>${label}</strong>
+ <button data-expand="${depth}" aria-label="Expand all ${label}">Expand all</button>
+ <button data-collapse="${depth}" aria-label="Collapse all ${label}">Collapse all</button></div>`;
 }
-function subRow(t,s){
- const checked=done.has(url(t,s.id));
- const check=`<input type="checkbox" aria-label="Reviewed ${s.num}" data-done="${url(t,s.id)}" ${checked?'checked':''}>`;
- const text=`<b>${s.num}</b><span>${nameOf(s)}</span>`;
- if(!s.children?.length){
-  return `<div class="branch-row leaf">${check}<a href="#${s.id}">${text}${icon('arrow')}</a></div>`;
- }
- const children=s.children.map(item=>`<a class="level-three" href="#${item.id}">
-   <span>${item.num}</span>${nameOf(item)}${done.has(url(t,item.id))?icon('check'):''}${icon('arrow')}
-  </a>`).join('');
- return `<div class="with-check">${check}${toggleRow(s,3,text+`<small>${s.children.length}</small>`,readLink(s,'Read'),children)}</div>`;
+function tick(s){
+ const href=url(topic,s.id);
+ return `<input type="checkbox" data-done="${href}" aria-label="Reviewed ${s.num}" ${done.has(href)?'checked':''}>`;
 }
-function outcomeTree(t,group){
- const groups=group?[group]:t.groups;
- const subs=groups.flatMap(g=>g.subs);
- const total=subs.reduce((n,s)=>n+(s.children?.length||0),0);
- function controls(level,label){
-  return `<div class="level-tools" role="group" aria-label="${label}">
-   <strong>${label}</strong>
-   <button data-expand="${level}" aria-label="Expand all ${label}">${icon('down')}Expand all</button>
-   <button data-collapse="${level}" aria-label="Collapse all ${label}">${icon('down')}Collapse all</button>
-  </div>`;
+function branch(obj,depth,label,children,check=''){
+ const open=expanded.has(obj.id);
+ return `<div class="tree-row depth${depth}">${check}<button data-node="${obj.id}" data-depth="${depth}" aria-label="Toggle ${obj.num||obj.id.replace('clo-','CLO ')}" aria-expanded="${open}" aria-controls="panel-${obj.id}">${icon('right')}</button>
+ <a href="#${obj.id}">${label}</a></div>
+ <div id="panel-${obj.id}" ${open?'':'hidden'}>${children}</div>`;
+}
+function subRow(s){
+ const label=`<b>${s.num}</b><span>${nameOf(s)}</span>`;
+ if(!s.children?.length)return `<div class="tree-row depth3 leaf">${tick(s)}<a href="#${s.id}">${label}</a></div>`;
+ const children=s.children.map(c=>`<div class="tree-row detail"><a href="#${c.id}"><b>${c.num}</b><span>${nameOf(c)}</span><i data-child="${c.id}"></i></a></div>`).join('');
+ return branch(s,3,label,children,tick(s));
+}
+function tree(){
+ return topic.groups.map((g,i)=>branch(g,2,`<b>${code(i+1)}</b><span>${nameOf(g)}</span><small data-progress="${g.id}"></small>`,g.subs.map(subRow).join(''))).join('');
+}
+function updateProgress(){
+ const total=allSubs(topic), count=items=>items.filter(s=>done.has(url(topic,s.id))).length;
+ $('#overall').textContent=count(total)+' of '+total.length+' '+topic.unit+' reviewed';
+ $('.meter span').style.width=(count(total)/total.length*100)+'%';
+ for(const g of topic.groups){
+  const badge=document.querySelector('[data-progress="'+g.id+'"]');
+  if(badge)badge.textContent=count(g.subs)+'/'+g.subs.length;
  }
- const tools=(group?'':controls(2,t.id==='lab'?'Pitfalls':'Sub-CLOs'))+(total?controls(3,'Level 3'):'');
- const rows=groups.map((g,i)=>{
-  const subRows=g.subs.map(s=>subRow(t,s)).join('');
-  if(group)return subRows;
-  const count=g.subs.filter(s=>done.has(url(t,s.id))).length;
-  const title=`<span class="badge">${code(i+1)}</span><span>${nameOf(g)}</span>
-    <small data-progress="${g.id}">${count}/${g.subs.length}</small>`;
-  return toggleRow(g,2,title,readLink(g,'Open CLO'),subRows);
- }).join('');
- return `<section class="outcomes" aria-label="Learning outcome outline">
-  ${tools?`<div class="outline-tools">${tools}</div>`:''}
-  <div class="box outline-rows">${rows}</div></section>`;
+ for(const el of document.querySelectorAll('[data-child]'))el.textContent=done.has(url(topic,el.dataset.child))?'✓':'';
+ for(const el of document.querySelectorAll('[data-done]'))el.checked=done.has(el.dataset.done);
+ for(const el of document.querySelectorAll('[data-review]')){
+  const on=done.has(el.dataset.review);
+  el.setAttribute('aria-pressed',on);
+  el.textContent=on?'✓ Reviewed':'Mark reviewed';
+ }
 }
 function syncOutline(){
  const nodes=[...document.querySelectorAll('[data-node]')];
@@ -166,87 +191,145 @@ function syncOutline(){
   node.setAttribute('aria-expanded',open);
   document.getElementById(node.getAttribute('aria-controls')).hidden=!open;
  }
- for(const button of document.querySelectorAll('[data-expand],[data-collapse]')){
-  const level=button.dataset.expand||button.dataset.collapse;
-  const relevant=nodes.filter(n=>n.dataset.depth===level);
-  const allOpen=relevant.every(n=>expanded.has(n.dataset.node));
-  const parentsOpen=nodes.filter(n=>n.dataset.depth==='2').every(n=>expanded.has(n.dataset.node));
-  button.disabled=button.dataset.expand?allOpen&&parentsOpen:!relevant.some(n=>expanded.has(n.dataset.node));
+ for(const b of document.querySelectorAll('[data-expand],[data-collapse]')){
+  b.disabled=b.dataset.expand?nodes.filter(n=>n.dataset.depth<=b.dataset.expand).every(n=>expanded.has(n.dataset.node)):
+    !nodes.some(n=>n.dataset.depth>=b.dataset.collapse&&expanded.has(n.dataset.node));
  }
  rememberOutline();
 }
 function changeOutline(d){
- const tools=$('.outline-tools');
- const scrolled=tools && tools.getBoundingClientRect().top<=1;
- if(d.node){
-  expanded.has(d.node)?expanded.delete(d.node):expanded.add(d.node);
- }else{
-  // Opening Level 3 reveals its parents. Closing it leaves the sub-CLOs visible.
-  for(const node of document.querySelectorAll('[data-node]')){
-   const {depth,node:id}=node.dataset;
-   if(d.expand && depth<=d.expand)expanded.add(id);
-   if(d.collapse && depth>=d.collapse)expanded.delete(id);
-  }
+ if(d.node)expanded.has(d.node)?expanded.delete(d.node):expanded.add(d.node);
+ else for(const node of document.querySelectorAll('[data-node]')){
+  const {depth,node:id}=node.dataset;
+  if(d.expand&&depth<=d.expand)expanded.add(id);
+  if(d.collapse&&depth>=d.collapse)expanded.delete(id);
  }
  syncOutline();
- if(scrolled && d.collapse==='2')tools.parentElement.scrollIntoView();
+ if(d.collapse==='2')$('.outline-scroll').scrollTop=0;
 }
-function progress(t){
- const subs=allSubs(t);
- return subs.filter(s=>done.has(url(t,s.id))).length+' of '+subs.length+' '+t.unit+' reviewed';
+function panel(state){
+ const {page,lab,group,id}=state;
+ const prev=$('.outline-scroll'), top=prev?.scrollTop||0;
+ const active=mode==='chapter'?page.id:group?(id||group.id):lab?page.id:'';
+ const chapters=topic.chapters.map(c=>`<a class="chapter-row" href="#${c.id}">${/^ch\d+$/.test(c.id)?`<b>${c.id.slice(2).padStart(2,'0')}</b>`:icon('book')}<span>${pageTitle(c)}</span></a>`).join('');
+ $('#contents').innerHTML=`<div class="tabs">
+ ${lab?'<strong>Course learning outcomes</strong>':`<button data-mode="clo" aria-pressed="${mode==='clo'}">${icon('layers')}By CLO</button><button data-mode="chapter" aria-pressed="${mode==='chapter'}">${icon('book')}By chapter</button>`}
+ <button class="square panel-toggle" data-dismiss aria-label="Close contents">${icon('close')}</button></div>
+ ${mode==='clo'?`<div class="bulk-tools">${headerControls(2,lab?'Pitfalls':'Sub-CLOs')}${lab?'':headerControls(3,'Level 3')}</div>`:''}
+ <div class="outline-scroll">${mode==='chapter'?chapters:tree()}</div>
+ <div class="mobile-links"><a href="index.html">${icon('library')} Library</a><a href="index.html#saved">${icon('save')} Saved</a></div>
+ <div class="progress-foot"><span id="overall"></span><div class="meter"><span></span></div></div>`;
+ syncOutline();
+ const scroller=$('.outline-scroll');
+ scroller.scrollTop=top;
+ const selected=[...scroller.querySelectorAll('a')].find(a=>a.hash==='#'+active);
+ if(selected){
+  selected.setAttribute('aria-current','location');
+  if(selected.offsetTop<scroller.scrollTop||selected.offsetTop+selected.offsetHeight>scroller.scrollTop+scroller.clientHeight)
+   scroller.scrollTop=selected.offsetTop-scroller.clientHeight/3;
+ }
 }
-
-function overview(t){
- return crumbs(t)+`<section class="card wide">${cover(t,true)}</section>
- <div class="heading"><h2>Course learning outcomes</h2><small id="overall">${progress(t)}</small></div>
- ${outcomeTree(t)}
- ${t.chapters.length?`<h2 class="heading">Chapters</h2><div class="box">${t.chapters.map(c=>`<a class="row" href="#${c.id}">${nameOf(c)}${icon('right')}</a>`).join('')}</div>`:''}`;
+function setMenu(open){
+ const visible=narrow.matches&&open;
+ $('#main').classList.toggle('menu-open',visible);
+ $('#contents').inert=narrow.matches&&!visible;
+ $('.reading').inert=visible;
+ $('header').inert=visible;
+ $('[data-menu]').setAttribute('aria-expanded',visible);
+ if(visible){
+  $('#contents [data-dismiss]').focus();
+  const active=$('#contents [aria-current]');
+  if(active)active.scrollIntoView({block:'nearest'});
+ }
 }
-function group(t,g){
- const idx=t.groups.indexOf(g);
- return crumbs(t)+`<div class="heading"><span class="eyebrow">${code(idx+1)}</span>${actions(url(t,g.id))}</div>
- <h1>${nameOf(g)}</h1><div class="heading"><p>${g.subs.length} ${t.unit}</p>${t.id==='dm'?language():''}</div>
- ${outcomeTree(t,g)}
- ${pager(t,t.groups,idx,'CLO')}`;
+function review(href){
+ return `<button class="outline review" data-review="${href}">Mark reviewed</button>`;
 }
-function pager(t,items,idx,label){
- return `<div class="pager">${idx>0?`<a href="#${items[idx-1].id}">← Previous ${label}</a>`:'<span></span>'}<a href="${url(t)}">Topic index</a>${idx<items.length-1?`<a href="#${items[idx+1].id}">Next ${label} →</a>`:'<span></span>'}</div>`;
+function labSection(s){
+ const p=PITFALLS.find(item=>item.num===s.num), href=url(topic,s.id);
+ return `<section class="pitfall" id="entry-${s.id}">
+ <div class="pit-meta"><strong>Pitfall ${p.num}</strong><span>${p.level} · ${p.rating} priority</span>${actions(href)}</div>
+ <h2>${p.title}</h2><h3>Why not</h3><p>${p.why}</p><h3>What to do</h3><p>${p.action}</p>
+ ${p.image?`<figure><img loading="lazy" width="1536" height="1024" src="${p.image}" alt="${p.caption||p.title}"><figcaption>${p.caption}</figcaption></figure>`:''}
+ <div class="pit-bottom">${p.refs.length?`<details><summary>References (${p.refs.length})</summary>${p.refs.map(x=>'<p>'+x+'</p>').join('')}</details>`:'<span></span>'}${review(href)}</div>
+ </section>`;
 }
-function pitfall(s){
- const p=PITFALLS.find(item=>item.num===s.num);
- return `<h1>${p.title}</h1><p class="priority">${p.level} · ${p.rating} priority</p>
- <h2>Why not</h2><p>${p.why}</p><h2>What to do</h2><p>${p.action}</p>
- ${p.image?`<figure><img src="${p.image}" alt="${p.caption||p.title}"><figcaption>${p.caption}</figcaption></figure>`:''}
- ${p.refs.length?`<details><summary>References (${p.refs.length})</summary>${p.refs.map(x=>'<p>'+x+'</p>').join('')}</details>`:''}`;
+function pager(state,compact=false){
+ const {page,lab}=state, items=lab?topic.groups:topic.chapters, idx=items.indexOf(page);
+ function step(offset){
+  const dest=items[idx+offset];
+  if(!dest)return '<span></span>';
+  const text=offset===1?'Next':'Previous',title=pageNumber(dest)+' · '+pageTitle(dest);
+  return `<a class="step" aria-label="${text} · ${title}" title="${title}" href="#${dest.id}">${offset<0?icon('right'):''}${compact?'':text+' '+(lab?'CLO':'chapter')}${offset>0?icon('right'):''}</a>`;
+ }
+ return compact?`<div class="steps">${step(-1)}<strong>${pageNumber(page)}</strong>${step(1)}</div>`:
+ `<div class="pager">${step(-1)}<button data-top>Back to top</button>${step(1)}</div>`;
 }
-function reading(t,r){
- const {obj:s,g}=r, lab=t.id==='lab', href=url(t,s.id);
- const ch=lab?null:t.chapters.find(c=>c.id===(s.chapter||s.id));
- const items=r.parent?r.parent.children:g?allSubs(t):t.chapters;
- const context=r.parent?nameOf(r.parent)+' · ':'';
- const reviewed=done.has(href);
- return crumbs(t,g)+`<div class="readerbar"><strong><a title="Back to ${g?'CLO':'topic'}" href="${url(t,g?.id)}">${g?r.label+(lab?'':' · '+context+nameOf(s)):t.name}</a></strong>
- <div class="buttons">${!lab?language():''}${actions(href)}
- ${g?`<button class="outline review" data-review="${href}" aria-pressed="${reviewed}">${reviewed?'✓ Reviewed':'Mark reviewed'}</button>`:''}</div></div>
- <article lang="${!lab&&thai?'th':'en'}">${lab?pitfall(s):`<h1>${nameOf(ch)}</h1>${CHAPTERS[ch.id][+thai]}`}</article>
- ${pager(t,items,items.indexOf(s),lab?'pitfall':r.parent?'outcome':g?'sub-CLO':'chapter')}`;
+function drawPage(state){
+ const {page,entry,lab,jump,group}=state;
+ const chosen=!lab&&group&&entry;
+ const href=url(topic,chosen?entry.id:page.id);
+ const label=chosen?`${entry.label} · ${entry.parent?nameOf(entry.parent)+' · ':''}${nameOf(entry.obj)}`:'';
+ $('.page-tools').innerHTML=pager(state,true)+`<div class="tools">${chosen&&entry.g?review(href):''}${actions(href)}</div>`+
+  (chosen?`<div class="focus-note">${label}</div>`:'');
+ const key=page.id+'-'+thai;
+ if(key!==currentPage){
+  const body=lab?page.subs.map(labSection).join(''):CHAPTERS[page.id][+thai];
+  $('.page-scroll').innerHTML=`<article lang="${!lab&&thai?'th':'en'}"><h1>${pageTitle(page)}</h1>${body}${pager(state)}</article>`;
+  if(page.id==='intro'){
+   const intro=document.querySelectorAll('article>p')[1];
+   if(intro){
+    intro.innerHTML=intro.innerHTML
+     .replace(/Use the <strong>Clickable CLO Navigation Index[\s\S]*$/, 'Select <strong>By CLO</strong> or <strong>By chapter</strong> in the contents panel. Use the arrows to expand sub-CLOs and Level 3 outcomes.')
+     .replace(/สามารถใช้ <strong>ดัชนีนำทาง CLO[\s\S]*$/, 'เลือก <strong>By CLO</strong> หรือ <strong>By chapter</strong> ในแถบสารบัญ กดลูกศรเพื่อขยายหัวข้อย่อยและ CLO ระดับ 3');
+   }
+   document.querySelectorAll('article tbody tr').forEach((row,i)=>{
+    const ch=topic.chapters[i+1];
+    if(ch&&ch.id.startsWith('ch'))row.cells[0].innerHTML=`<a href="#${ch.id}">${row.cells[0].innerHTML}</a>`;
+   });
+  }
+  currentPage=key;
+ }
+ $('.focus-section')?.classList.remove('focus-section');
+ const target=jump&&document.getElementById(jump);
+ if(target){
+  target.classList.add('focus-section');
+  target.scrollIntoView({block:'start'});
+ }else $('.page-scroll').scrollTop=0;
 }
 function render(){
  $('#search').close();
- renderHeader();
- const main=$('main');
- let id=hash();
- const section=topic?.id==='dm' && /^sec_[a-z0-9_]+$/.test(id) ? id : '';
- if(section)id=topic.chapters.find(c=>CHAPTERS[c.id][+thai].includes('id="'+section+'"'))?.id;
- const r=topic&&catalogue.find(row=>row.t===topic&&row.id===id);
- main.className='wrap '+(topic?'inside '+topic.id:'');
- document.title=(r?nameOf(r.obj):topic?.name||(id==='saved'?'Saved readings':'Reading library'))+' · Interactive Reading';
- main.innerHTML=!topic?library():!r?.id?overview(topic):r.obj.subs?group(topic,r.obj):reading(topic,r);
- if(r?.parent){expanded.add(r.g.id);expanded.add(r.parent.id);rememberOutline()}
- if($('.outcomes'))syncOutline();
- const target=document.getElementById(section||r?.obj.anchor||'');
- if(target){target.classList.add('focus-section');target.scrollIntoView()}
- else window.scrollTo(0,0);
+ if(!topic){
+  renderHeader();
+  $('#main').className='wrap';
+  $('#main').innerHTML=library();
+  document.title=(hash()==='saved'?'Saved readings':'Reading library')+' · Interactive Reading';
+  window.scrollTo(0,0);
+  return;
+ }
+ const state=resolvePage();
+ const {page,group,entry,id,lab}=state;
+ document.body.className='reader '+topic.id;
+ $('header').innerHTML=panelHeader();
+ if(!$('#contents')){
+  $('#main').innerHTML=`<button class="shade" aria-label="Dismiss contents" data-dismiss tabindex="-1"></button>
+   <aside id="contents" aria-label="Contents"></aside>
+   <section class="reading"><div class="page-tools"></div><div class="page-scroll" tabindex="0" aria-label="Reading"></div></section>`;
+  if(!id&&lab)expanded.add(page.id);
+ }
+ if(id!==activeId){
+  if(group){
+   mode='clo';expanded.add(group.id);
+   if(entry.parent)expanded.add(entry.parent.id);
+   if(entry.obj.children?.length)expanded.add(entry.id);
+  }else if(!lab&&id)mode='chapter';
+ }
+ activeId=id;
+ document.title=(entry?.id?nameOf(entry.obj)+' · ':'')+topic.name+' · Interactive Reading';
+ panel(state);
+ setMenu(false);
+ drawPage(state);
+ updateProgress();
 }
 const dialog=$('#search');
 dialog.innerHTML=`<div class="query">${icon('search')}<input type="search" placeholder="Search topics, CLOs or keywords" aria-label="Search topics, CLOs or keywords"><button class="square" title="Close search" data-close>${icon('close')}</button></div><div id="results"></div>`;
@@ -271,24 +354,29 @@ document.addEventListener('change',e=>{
  const href=e.target.dataset.done;
  if(!href)return;
  e.target.checked?done.add(href):done.delete(href);put('reviewed',[...done]);
- if($('#overall'))$('#overall').textContent=progress(topic);
- for(const g of topic.groups){
-  const label=document.querySelector('[data-progress="'+g.id+'"]');
-  if(label)label.textContent=g.subs.filter(s=>done.has(url(topic,s.id))).length+'/'+g.subs.length;
- }
+ updateProgress();
+});
+narrow.addEventListener('change',()=>{if(topic)setMenu(false)});
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'&&$('.menu-open')){setMenu(false);$('[data-menu]').focus()}
 });
 document.addEventListener('click',async e=>{
  if(e.target===dialog||e.target.closest('#results a'))dialog.close();
  const link=e.target.closest('a[href^="#"]');
- if(link && topic){
-  const row=catalogue.find(entry=>entry.t===topic&&entry.id===link.hash.slice(1));
-  if(row?.g)expanded.add(row.g.id);
-  if(row?.parent)expanded.add(row.parent.id);
-  rememberOutline();
+ if(link&&topic&&link.hash===location.hash&&!e.metaKey&&!e.ctrlKey){
+  e.preventDefault();
+  const state=resolvePage();
+  if(state.group)expanded.add(state.group.id);
+  if(state.entry?.obj.children?.length)expanded.add(state.entry.id);
+  syncOutline();setMenu(false);drawPage(state);updateProgress();
  }
  const btn=e.target.closest('button');
  if(!btn)return;
  const d=btn.dataset;
+ if('menu' in d)setMenu(true);
+ if('dismiss' in d){setMenu(false);$('[data-menu]').focus()}
+ if('top' in d)$('.page-scroll').scrollTop=0;
+ if(d.mode){mode=d.mode;panel(resolvePage());updateProgress();$('[data-mode="'+mode+'"]').focus({preventScroll:true})}
  if(d.node||d.expand||d.collapse)changeOutline(d);
  if('search' in d)openSearch();
  if('close' in d)dialog.close();
@@ -303,6 +391,9 @@ document.addEventListener('click',async e=>{
   remove?saved.delete(d.save):saved.add(d.save);put('saved',[...saved]);
   btn.setAttribute('aria-pressed',!remove);btn.title=remove?'Save for later':'Remove from saved';
   notice(remove?'Bookmark removed':'Saved to this browser');
+  for(const copy of document.querySelectorAll('[data-save]')){
+   if(copy.dataset.save===d.save){copy.setAttribute('aria-pressed',!remove);copy.title=btn.title}
+  }
   if(hash()==='saved')render();
  }
  if(d.copy){
@@ -311,14 +402,15 @@ document.addEventListener('click',async e=>{
  }
  if('lang' in d){
   const sections=[...document.querySelectorAll('article h2[id],article h3[id]')];
-  const nearest=sections.filter(el=>el.getBoundingClientRect().top<=135).pop();
+  const top=$('.page-scroll').getBoundingClientRect().top;
+  const nearest=sections.filter(el=>el.getBoundingClientRect().top<=top+40).pop();
   thai=!thai;put('thai',thai);render();
   if(nearest)document.getElementById(nearest.id)?.scrollIntoView();
  }
  if(d.review){
   const on=!done.has(d.review);
   on?done.add(d.review):done.delete(d.review);put('reviewed',[...done]);
-  btn.setAttribute('aria-pressed',on);btn.textContent=on?'✓ Reviewed':'Mark reviewed';
+  updateProgress();
  }
  if(d.scToggle){
   const answer=document.getElementById('sc_ans_'+d.scToggle);
