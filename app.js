@@ -38,7 +38,12 @@ for(const t of LIBRARY){
  t.groups.forEach((g,i)=>{
    g.id='clo-'+(i+1);
    catalogue.push({t,label:code(i+1),obj:g,id:g.id});
-   for (const s of g.subs) catalogue.push({t,label:(t.id==='lab'?'Pitfall ':'CLO ')+s.num,obj:s,id:s.id,g});
+   for (const s of g.subs) {
+    catalogue.push({t,label:(t.id==='lab'?'Pitfall ':'CLO ')+s.num,obj:s,id:s.id,g});
+    for(const child of s.children||[]){
+     catalogue.push({t,label:'CLO '+child.num,obj:child,id:child.id,g,parent:s});
+    }
+   }
  });
  for (const c of t.chapters) catalogue.push({t,label:'Chapter',obj:c,id:c.id});
 }
@@ -67,9 +72,8 @@ function cover(t,full=false){
  <div class="meta">${icon('layers')}${t.groups.length} CLOs <i></i> ${allSubs(t).length} ${t.unit}</div>
  <div class="buttons">${full?actions(url(t))+(t.id==='dm'?language():''):`<a class="primary" href="${url(t)}">Open topic ${icon('arrow')}</a>${bookmark(url(t))}`}</div></div>`;
 }
-function groupRow(t,g,i,full=false){
- const count=g.subs.filter(s=>done.has(url(t,s.id))).length;
- return `<a class="row" href="${url(t,g.id)}"><span class="badge">${code(i+1)}</span><span>${nameOf(g)}</span>${full?`<small>${count}/${g.subs.length}</small>`:''}${icon('right')}</a>`;
+function groupRow(t,g,i){
+ return `<a class="row" href="${url(t,g.id)}"><span class="badge">${code(i+1)}</span><span>${nameOf(g)}</span>${icon('right')}</a>`;
 }
 function card(t){
  return `<section class="card ${t.id}">${cover(t)}<div class="preview">
@@ -78,7 +82,7 @@ function card(t){
 }
 function result(r,canRemove=false){
  const href=url(r.t,r.id);
- return `<div class="result ${r.t.id}"><a href="${href}"><small>${r.id?r.t.name+' / ':''}${r.label}</small>${nameOf(r.obj)}</a>${canRemove?bookmark(href):icon('right')}</div>`;
+ return `<div class="result ${r.t.id}"><a href="${href}"><small>${r.id?r.t.name+' / ':''}${r.label}${r.parent?' / '+nameOf(r.parent):''}</small>${nameOf(r.obj)}</a>${canRemove?bookmark(href):icon('right')}</div>`;
 }
 function library(){
  if(hash()==='saved'){
@@ -98,18 +102,111 @@ function language(){
 function crumbs(t,g){
  return `<div class="crumbs"><a href="${home}">Library</a>${icon('right')}<a href="${home}#${t.id}">${t.subject}</a>${icon('right')}<a href="${url(t)}">${t.name}</a>${g?icon('right')+`<a href="${url(t,g.id)}">${code(t.groups.indexOf(g)+1)}</a>`:''}</div>`;
 }
+// Keep the outline open when a reader follows a link and then returns.
+const outlineKey = 'ir:outline:' + topic?.id;
+let expanded = new Set();
+try { expanded = new Set(JSON.parse(sessionStorage.getItem(outlineKey) || '[]')); } catch {}
+function rememberOutline(){
+ try { sessionStorage.setItem(outlineKey, JSON.stringify([...expanded])); } catch {}
+}
+function toggleRow(obj,level,content,extra,rows){
+ const open=expanded.has(obj.id);
+ return `<div class="branch depth-${level}">
+   <div class="branch-row">
+    <button type="button" data-depth="${level}" data-node="${obj.id}" aria-controls="panel-${obj.id}" aria-expanded="${open}">
+     ${icon('right')}${content}
+    </button>${extra}
+   </div>
+   <div id="panel-${obj.id}" ${open?'':'hidden'}>${rows}</div>
+ </div>`;
+}
+function readLink(obj,title){
+ return `<a class="read-link" href="#${obj.id}" aria-label="${title} ${obj.num||obj.id.slice(4)}">${title}${icon('arrow')}</a>`;
+}
+function subRow(t,s){
+ const checked=done.has(url(t,s.id));
+ const check=`<input type="checkbox" aria-label="Reviewed ${s.num}" data-done="${url(t,s.id)}" ${checked?'checked':''}>`;
+ const text=`<b>${s.num}</b><span>${nameOf(s)}</span>`;
+ if(!s.children?.length){
+  return `<div class="branch-row leaf">${check}<a href="#${s.id}">${text}${icon('arrow')}</a></div>`;
+ }
+ const children=s.children.map(item=>`<a class="level-three" href="#${item.id}">
+   <span>${item.num}</span>${nameOf(item)}${done.has(url(t,item.id))?icon('check'):''}${icon('arrow')}
+  </a>`).join('');
+ return `<div class="with-check">${check}${toggleRow(s,3,text+`<small>${s.children.length}</small>`,readLink(s,'Read'),children)}</div>`;
+}
+function outcomeTree(t,group){
+ const groups=group?[group]:t.groups;
+ const subs=groups.flatMap(g=>g.subs);
+ const total=subs.reduce((n,s)=>n+(s.children?.length||0),0);
+ function controls(level,label){
+  return `<div class="level-tools" role="group" aria-label="${label}">
+   <strong>${label}</strong>
+   <button data-expand="${level}" aria-label="Expand all ${label}">${icon('down')}Expand all</button>
+   <button data-collapse="${level}" aria-label="Collapse all ${label}">${icon('down')}Collapse all</button>
+  </div>`;
+ }
+ const tools=(group?'':controls(2,t.id==='lab'?'Pitfalls':'Sub-CLOs'))+(total?controls(3,'Level 3'):'');
+ const rows=groups.map((g,i)=>{
+  const subRows=g.subs.map(s=>subRow(t,s)).join('');
+  if(group)return subRows;
+  const count=g.subs.filter(s=>done.has(url(t,s.id))).length;
+  const title=`<span class="badge">${code(i+1)}</span><span>${nameOf(g)}</span>
+    <small data-progress="${g.id}">${count}/${g.subs.length}</small>`;
+  return toggleRow(g,2,title,readLink(g,'Open CLO'),subRows);
+ }).join('');
+ return `<section class="outcomes" aria-label="Learning outcome outline">
+  ${tools?`<div class="outline-tools">${tools}</div>`:''}
+  <div class="box outline-rows">${rows}</div></section>`;
+}
+function syncOutline(){
+ const nodes=[...document.querySelectorAll('[data-node]')];
+ for(const node of nodes){
+  const open=expanded.has(node.dataset.node);
+  node.setAttribute('aria-expanded',open);
+  document.getElementById(node.getAttribute('aria-controls')).hidden=!open;
+ }
+ for(const button of document.querySelectorAll('[data-expand],[data-collapse]')){
+  const level=button.dataset.expand||button.dataset.collapse;
+  const relevant=nodes.filter(n=>n.dataset.depth===level);
+  const allOpen=relevant.every(n=>expanded.has(n.dataset.node));
+  const parentsOpen=nodes.filter(n=>n.dataset.depth==='2').every(n=>expanded.has(n.dataset.node));
+  button.disabled=button.dataset.expand?allOpen&&parentsOpen:!relevant.some(n=>expanded.has(n.dataset.node));
+ }
+ rememberOutline();
+}
+function changeOutline(d){
+ const tools=$('.outline-tools');
+ const scrolled=tools && tools.getBoundingClientRect().top<=1;
+ if(d.node){
+  expanded.has(d.node)?expanded.delete(d.node):expanded.add(d.node);
+ }else{
+  // Opening Level 3 reveals its parents. Closing it leaves the sub-CLOs visible.
+  for(const node of document.querySelectorAll('[data-node]')){
+   const {depth,node:id}=node.dataset;
+   if(d.expand && depth<=d.expand)expanded.add(id);
+   if(d.collapse && depth>=d.collapse)expanded.delete(id);
+  }
+ }
+ syncOutline();
+ if(scrolled && d.collapse==='2')tools.parentElement.scrollIntoView();
+}
+function progress(t){
+ const subs=allSubs(t);
+ return subs.filter(s=>done.has(url(t,s.id))).length+' of '+subs.length+' '+t.unit+' reviewed';
+}
+
 function overview(t){
- const reviewed=allSubs(t).filter(s=>done.has(url(t,s.id))).length;
  return crumbs(t)+`<section class="card wide">${cover(t,true)}</section>
- <div class="heading"><h2>Course learning outcomes</h2><small>${reviewed} of ${allSubs(t).length} reviewed</small></div>
- <div class="box">${t.groups.map((g,i)=>groupRow(t,g,i,true)).join('')}</div>
+ <div class="heading"><h2>Course learning outcomes</h2><small id="overall">${progress(t)}</small></div>
+ ${outcomeTree(t)}
  ${t.chapters.length?`<h2 class="heading">Chapters</h2><div class="box">${t.chapters.map(c=>`<a class="row" href="#${c.id}">${nameOf(c)}${icon('right')}</a>`).join('')}</div>`:''}`;
 }
 function group(t,g){
  const idx=t.groups.indexOf(g);
  return crumbs(t)+`<div class="heading"><span class="eyebrow">${code(idx+1)}</span>${actions(url(t,g.id))}</div>
  <h1>${nameOf(g)}</h1><div class="heading"><p>${g.subs.length} ${t.unit}</p>${t.id==='dm'?language():''}</div>
- <div class="box">${g.subs.map(s=>`<div class="sub"><input type="checkbox" aria-label="Reviewed ${s.num}" data-done="${url(t,s.id)}" ${done.has(url(t,s.id))?'checked':''}><a class="row" href="#${s.id}"><b>${s.num}</b>${nameOf(s)}${icon('right')}</a></div>`).join('')}</div>
+ ${outcomeTree(t,g)}
  ${pager(t,t.groups,idx,'CLO')}`;
 }
 function pager(t,items,idx,label){
@@ -125,13 +222,14 @@ function pitfall(s){
 function reading(t,r){
  const {obj:s,g}=r, lab=t.id==='lab', href=url(t,s.id);
  const ch=lab?null:t.chapters.find(c=>c.id===(s.chapter||s.id));
- const items=g?allSubs(t):t.chapters;
+ const items=r.parent?r.parent.children:g?allSubs(t):t.chapters;
+ const context=r.parent?nameOf(r.parent)+' · ':'';
  const reviewed=done.has(href);
- return crumbs(t,g)+`<div class="readerbar"><strong><a title="Back to ${g?'CLO':'topic'}" href="${url(t,g?.id)}">${g?r.label+(lab?'':' · '+nameOf(s)):t.name}</a></strong>
+ return crumbs(t,g)+`<div class="readerbar"><strong><a title="Back to ${g?'CLO':'topic'}" href="${url(t,g?.id)}">${g?r.label+(lab?'':' · '+context+nameOf(s)):t.name}</a></strong>
  <div class="buttons">${!lab?language():''}${actions(href)}
  ${g?`<button class="outline review" data-review="${href}" aria-pressed="${reviewed}">${reviewed?'✓ Reviewed':'Mark reviewed'}</button>`:''}</div></div>
  <article lang="${!lab&&thai?'th':'en'}">${lab?pitfall(s):`<h1>${nameOf(ch)}</h1>${CHAPTERS[ch.id][+thai]}`}</article>
- ${pager(t,items,items.indexOf(s),lab?'pitfall':g?'sub-CLO':'chapter')}`;
+ ${pager(t,items,items.indexOf(s),lab?'pitfall':r.parent?'outcome':g?'sub-CLO':'chapter')}`;
 }
 function render(){
  $('#search').close();
@@ -144,6 +242,8 @@ function render(){
  main.className='wrap '+(topic?'inside '+topic.id:'');
  document.title=(r?nameOf(r.obj):topic?.name||(id==='saved'?'Saved readings':'Reading library'))+' · Interactive Reading';
  main.innerHTML=!topic?library():!r?.id?overview(topic):r.obj.subs?group(topic,r.obj):reading(topic,r);
+ if(r?.parent){expanded.add(r.g.id);expanded.add(r.parent.id);rememberOutline()}
+ if($('.outcomes'))syncOutline();
  const target=document.getElementById(section||r?.obj.anchor||'');
  if(target){target.classList.add('focus-section');target.scrollIntoView()}
  else window.scrollTo(0,0);
@@ -152,8 +252,8 @@ const dialog=$('#search');
 dialog.innerHTML=`<div class="query">${icon('search')}<input type="search" placeholder="Search topics, CLOs or keywords" aria-label="Search topics, CLOs or keywords"><button class="square" title="Close search" data-close>${icon('close')}</button></div><div id="results"></div>`;
 function search(){
  const q=$('.query input').value.trim().toLowerCase();
- const matches=q?catalogue.filter(({obj,t,label,id})=>{
-  const words=[obj.name,obj.th,obj.keywords,t.subject,t.name,label,id.replace('-',' ')].join(' ').toLowerCase();
+ const matches=q?catalogue.filter(({obj,t,label,id,parent})=>{
+  const words=[obj.name,obj.th,parent?.name,parent?.th,t.subject,t.name,label,id.replace('-',' ')].join(' ').toLowerCase();
   return q.split(/\s+/).every(w=>words.includes(w));
  }):catalogue.filter(r=>!r.id);
  $('#results').innerHTML=matches.map(r=>result(r)).join('')||'<p>No results. Try another keyword or CLO number.</p>';
@@ -171,12 +271,25 @@ document.addEventListener('change',e=>{
  const href=e.target.dataset.done;
  if(!href)return;
  e.target.checked?done.add(href):done.delete(href);put('reviewed',[...done]);
+ if($('#overall'))$('#overall').textContent=progress(topic);
+ for(const g of topic.groups){
+  const label=document.querySelector('[data-progress="'+g.id+'"]');
+  if(label)label.textContent=g.subs.filter(s=>done.has(url(topic,s.id))).length+'/'+g.subs.length;
+ }
 });
 document.addEventListener('click',async e=>{
  if(e.target===dialog||e.target.closest('#results a'))dialog.close();
+ const link=e.target.closest('a[href^="#"]');
+ if(link && topic){
+  const row=catalogue.find(entry=>entry.t===topic&&entry.id===link.hash.slice(1));
+  if(row?.g)expanded.add(row.g.id);
+  if(row?.parent)expanded.add(row.parent.id);
+  rememberOutline();
+ }
  const btn=e.target.closest('button');
  if(!btn)return;
  const d=btn.dataset;
+ if(d.node||d.expand||d.collapse)changeOutline(d);
  if('search' in d)openSearch();
  if('close' in d)dialog.close();
  if(d.view){list=d.view==='list';put('list',list);render()}
