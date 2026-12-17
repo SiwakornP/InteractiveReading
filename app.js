@@ -65,12 +65,16 @@ function renderHeader(){
  <nav><a class="${isSaved?'':'active'}" href="${home}">${icon('library')}Library</a><a class="${isSaved?'active':''}" href="${home}#saved">${icon('save')}Saved</a></nav>
  <button class="search" aria-label="Search library" data-search>${icon('search')}<span>Search library</span><kbd>${/Mac|iPhone|iPad/.test(navigator.platform)?'⌘':'Ctrl'} K</kbd></button></div>`;
 }
-function cover(t,full=false){
- return `<div class="cover"><div class="plate"><img alt="" src="${t.art}.png"></div>
- <a class="eyebrow" href="index.html#${t.id}">${icon(t.id)}${t.subject}</a>
- <h${full?1:2}><a href="${url(t)}">${t.name}</a></h${full?1:2}>
- <div class="meta">${icon('layers')}${t.groups.length} CLOs <i></i> ${allSubs(t).length} ${t.unit}</div>
- <div class="buttons">${full?actions(url(t))+(t.id==='dm'?language():''):`<a class="primary" href="${url(t)}">Open topic ${icon('arrow')}</a>${bookmark(url(t))}`}</div></div>`;
+function cover(t){
+ return `<div class="cover">
+  <a class="topic-link" href="${url(t)}" aria-labelledby="title-${t.id}">
+   <div class="plate"><img alt="" src="${t.art}.png"></div>
+   <span class="eyebrow">${icon(t.id)}${t.subject}</span>
+   <h2 id="title-${t.id}">${t.name}${icon('arrow')}</h2>
+   <div class="meta">${icon('layers')}${t.groups.length} CLOs <i></i> ${allSubs(t).length} ${t.unit}</div>
+  </a>
+  ${bookmark(url(t))}
+ </div>`;
 }
 function groupRow(t,g,i){
  return `<a class="row" href="${url(t,g.id)}"><span class="badge">${code(i+1)}</span><span>${nameOf(g)}</span>${icon('right')}</a>`;
